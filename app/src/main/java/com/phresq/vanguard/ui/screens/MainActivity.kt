@@ -43,6 +43,7 @@ import com.phresq.vanguard.data.mesh.MeshForegroundService
 import com.phresq.vanguard.data.security.SecureVaultManager
 import com.phresq.vanguard.data.spatial.SpatialEngine
 import com.phresq.vanguard.ui.components.PhilippineFlagWaveHeader
+import com.phresq.vanguard.ui.components.OfflineMapCanvas
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
@@ -169,6 +170,8 @@ fun Dashboard(
     var voiceStatus by remember { mutableStateOf("") }
     var integrity by remember { mutableStateOf("checking…") }
     var barangayCount by remember { mutableStateOf(0) }
+    var showMap by remember { mutableStateOf(false) }
+    var pagasa by remember { mutableStateOf(WeatherCache.cached(ctx)) }
 
     LaunchedEffect(Unit) {
         integrity = IntegrityChecker.check(ctx)
@@ -264,7 +267,19 @@ fun Dashboard(
             }
         }
         item {
-            Text("PAGASA SIGNALS & HOTLINES", fontWeight = FontWeight.Bold, color = Color(0xFFFFCD116))
+            OutlinedButton(onClick = { showMap = !showMap }, Modifier.fillMaxWidth()) {
+                Text("${if (showMap) "HIDE" else "SHOW"} OFFLINE VECTOR MAP (1,485 municipalities)")
+            }
+            if (showMap) OfflineMapCanvas(ctx)
+        }
+        item {
+            Text("PAGASA LIVE FEED + SIGNALS", fontWeight = FontWeight.Bold, color = Color(0xFFFFCD116))
+            Button(onClick = { scope.launch { pagasa = WeatherCache.refresh(ctx) } },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0038A3))) {
+                Text("↻ REFRESH LIVE ADVISORY")
+            }
+            Text(pagasa.take(400), fontSize = 10.sp, color = Color.LightGray)
+            WeatherCache.signals.forEach { Text("• $it", fontSize = 10.sp, color = Color.LightGray) }
             WeatherCache.signals.forEach { Text("• $it", fontSize = 10.sp, color = Color.LightGray) }
             WeatherCache.hotlines.forEach { (n, label) -> Text("$n — $label", fontSize = 11.sp, color = Color.White) }
         }
