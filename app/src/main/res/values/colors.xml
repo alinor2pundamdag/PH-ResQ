@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ph_blue">#FF0038A3</color>
+    <color name="ph_red">#FFCE1126</color>
+    <color name="ph_yellow">#FFFCD116</color>
+    <color name="ic_launcher_background">#FF0038A3</color>
+</resources>

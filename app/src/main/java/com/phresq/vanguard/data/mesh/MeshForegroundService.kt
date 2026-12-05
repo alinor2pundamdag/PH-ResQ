@@ -3,11 +3,13 @@ package com.phresq.vanguard.data.mesh
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import com.phresq.vanguard.data.emergency.SosController
 
 class MeshForegroundService : Service() {
 
@@ -17,6 +19,8 @@ class MeshForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "PHResQ_Mesh_Channel"
         private const val NOTIFICATION_ID = 2026
+        const val ACTION_CHECKIN = "phresq.CHECKIN"
+        const val ACTION_CANCEL_SOS = "phresq.CANCEL_SOS"
     }
 
     override fun onCreate() {
@@ -34,12 +38,25 @@ class MeshForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val controller = SosController(applicationContext)
+        when (intent?.action) {
+            ACTION_CHECKIN -> controller.checkIn()
+            ACTION_CANCEL_SOS -> controller.deactivate()
+        }
+        val checkInPi = PendingIntent.getService(this, 1,
+            Intent(this, MeshForegroundService::class.java).setAction(ACTION_CHECKIN),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val cancelPi = PendingIntent.getService(this, 2,
+            Intent(this, MeshForegroundService::class.java).setAction(ACTION_CANCEL_SOS),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("PH-ResQ Mesh Active")
             .setContentText("Emergency P2P relay and BLE scanner running in background.")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOngoing(true)
+            .addAction(android.R.drawable.ic_menu_mylocation, "Ligtas Ako", checkInPi)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel SOS", cancelPi)
             .build()
 
         startForeground(NOTIFICATION_ID, notification)

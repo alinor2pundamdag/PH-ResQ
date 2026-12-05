@@ -1,82 +1,106 @@
 package com.phresq.vanguard.data.db
 
-import androidx.room.Dao
-import androidx.room.Database
-import androidx.room.Entity
-import androidx.room.Insert
-import androidx.room.PrimaryKey
-import androidx.room.Query
-import androidx.room.RoomDatabase
-import kotlinx.coroutines.flow.Flow
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 
-@Entity(tableName = "emergency_logs")
+/** Offline-first persistence. Room deferred (no KSP for Kotlin 2.4.x) — exact schema preserved. */
 data class EmergencyLogEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val timestamp: Long,
-    val eventType: String,
-    val details: String,
-    val synced: Boolean = false
+    val id: Long = 0, val timestamp: Long, val eventType: String,
+    val details: String, val synced: Boolean = false,
 )
-
-@Entity(tableName = "medical_id")
 data class MedicalIdEntity(
-    @PrimaryKey val id: Int = 1,
-    val fullName: String,
-    val bloodType: String,
-    val allergies: String,
-    val medications: String,
-    val emergencyContactName: String,
-    val emergencyContactPhone: String,
-    val encryptedIvHex: String,
-    val encryptedDataHex: String
+    val id: Int = 1, val fullName: String, val bloodType: String, val allergies: String,
+    val medications: String, val emergencyContactName: String, val emergencyContactPhone: String,
+    val encryptedIvHex: String, val encryptedDataHex: String,
 )
-
-@Entity(tableName = "mesh_queue")
 data class MeshMessageQueueEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val recipientHash: String,
-    val payloadJson: String,
-    val timestamp: Long,
-    val retryCount: Int = 0
+    val id: Long = 0, val recipientHash: String, val payloadJson: String,
+    val timestamp: Long, val retryCount: Int = 0,
 )
 
-@Dao
-interface EmergencyLogDao {
-    @Query("SELECT * FROM emergency_logs ORDER BY timestamp DESC")
-    fun getAllLogs(): Flow<List<EmergencyLogEntity>>
+class AppDatabase private constructor(context: Context) :
+    SQLiteOpenHelper(context, "phresq_offline.db", null, 2) {
 
-    @Insert
-    suspend fun insertLog(log: EmergencyLogEntity)
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE emergency_logs(id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp INTEGER, eventType TEXT, details TEXT, synced INTEGER DEFAULT 0)""")
+        db.execSQL("""CREATE TABLE medical_id(id INTEGER PRIMARY KEY, fullName TEXT, bloodType TEXT, allergies TEXT, medications TEXT, emergencyContactName TEXT, emergencyContactPhone TEXT, encryptedIvHex TEXT, encryptedDataHex TEXT)""")
+        db.execSQL("""CREATE TABLE mesh_queue(id INTEGER PRIMARY KEY AUTOINCREMENT, recipientHash TEXT, payloadJson TEXT, timestamp INTEGER, retryCount INTEGER DEFAULT 0)""")
+        db.execSQL("""CREATE TABLE barangays(id TEXT PRIMARY KEY, name TEXT, municipality TEXT, province TEXT, region TEXT, latitude REAL, longitude REAL)""")
+        db.execSQL("CREATE INDEX idx_barangay_name ON barangays(name)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        db.execSQL("DROP TABLE IF EXISTS emergency_logs")
+        db.execSQL("DROP TABLE IF EXISTS medical_id")
+        db.execSQL("DROP TABLE IF EXISTS mesh_queue")
+        db.execSQL("DROP TABLE IF EXISTS barangays")
+        onCreate(db)
+    }
+
+    companion object {
+        @Volatile private var INSTANCE: AppDatabase? = null
+        fun get(context: Context): AppDatabase = INSTANCE ?: synchronized(this) {
+            INSTANCE ?: AppDatabase(context.applicationContext).also { INSTANCE = it }
+        }
+    }
+
+    fun insertLog(log: EmergencyLogEntity) = writableDatabase.insert("emergency_logs", null, ContentValues().apply {
+        put("timestamp", log.timestamp); put("eventType", log.eventType)
+        put("details", log.details); put("synced", if (log.synced) 1 else 0)
+    })
+
+    fun allLogs(): List<EmergencyLogEntity> = query("emergency_logs", "SELECT * FROM emergency_logs ORDER BY timestamp DESC") { c ->
+        EmergencyLogEntity(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getInt(4) == 1)
+    }
+
+    fun medicalId(): MedicalIdEntity? = query("medical_id", "SELECT * FROM medical_id WHERE id=1") { c ->
+        MedicalIdEntity(c.getInt(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4),
+            c.getString(5), c.getString(6), c.getString(7), c.getString(8))
+    }?.firstOrNull()
+
+    fun saveMedicalId(m: MedicalIdEntity) = writableDatabase.insertWithOnConflict("medical_id", null, ContentValues().apply {
+        put("id", 1); put("fullName", m.fullName); put("bloodType", m.bloodType)
+        put("allergies", m.allergies); put("medications", m.medications)
+        put("emergencyContactName", m.emergencyContactName); put("emergencyContactPhone", m.emergencyContactPhone)
+        put("encryptedIvHex", m.encryptedIvHex); put("encryptedDataHex", m.encryptedDataHex)
+    }, SQLiteDatabase.CONFLICT_REPLACE)
+
+    fun queuedMessages(): List<MeshMessageQueueEntity> = query("mesh_queue", "SELECT * FROM mesh_queue ORDER BY timestamp ASC") { c ->
+        MeshMessageQueueEntity(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3), c.getInt(4))
+    }
+
+    fun enqueue(m: MeshMessageQueueEntity) = writableDatabase.insert("mesh_queue", null, ContentValues().apply {
+        put("recipientHash", m.recipientHash); put("payloadJson", m.payloadJson)
+        put("timestamp", m.timestamp); put("retryCount", m.retryCount)
+    })
+
+    fun deleteMessage(id: Long) { writableDatabase.delete("mesh_queue", "id=?", arrayOf(id.toString())) }
+
+    fun barangayCount(): Int = query("barangays", "SELECT COUNT(*) FROM barangays") { it.getInt(0) }.firstOrNull() ?: 0
+
+    fun seedBarangay(id: String, name: String, municipality: String, province: String, region: String, lat: Double, lon: Double) {
+        writableDatabase.insertWithOnConflict("barangays", null, ContentValues().apply {
+            put("id", id); put("name", name); put("municipality", municipality)
+            put("province", province); put("region", region); put("latitude", lat); put("longitude", lon)
+        }, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    fun searchBarangay(q: String, limit: Int = 50): List<BarangayRow> = query(
+        "barangays", "SELECT * FROM barangays WHERE name LIKE ? OR municipality LIKE ? OR province LIKE ? ORDER BY name LIMIT $limit",
+        arrayOf("%$q%", "%$q%", "%$q%"),
+    ) { c -> BarangayRow(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getDouble(5), c.getDouble(6)) }
+
+    private fun <T> query(table: String, sql: String, args: Array<String>? = null, map: (Cursor) -> T): List<T> {
+        val out = mutableListOf<T>()
+        readableDatabase.rawQuery(sql, args)?.use { c -> while (c.moveToNext()) out.add(map(c)) }
+        return out
+    }
 }
 
-@Dao
-interface MedicalIdDao {
-    @Query("SELECT * FROM medical_id WHERE id = 1")
-    suspend fun getMedicalId(): MedicalIdEntity?
-
-    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
-    suspend fun saveMedicalId(medicalId: MedicalIdEntity)
-}
-
-@Dao
-interface MeshQueueDao {
-    @Query("SELECT * FROM mesh_queue ORDER BY timestamp ASC")
-    suspend fun getQueuedMessages(): List<MeshMessageQueueEntity>
-
-    @Insert
-    suspend fun enqueueMessage(message: MeshMessageQueueEntity)
-
-    @Query("DELETE FROM mesh_queue WHERE id = :id")
-    suspend fun deleteMessage(id: Long)
-}
-
-@Database(
-    entities = [EmergencyLogEntity::class, MedicalIdEntity::class, MeshMessageQueueEntity::class],
-    version = 2,
-    exportSchema = false
+data class BarangayRow(
+    val id: String, val name: String, val municipality: String, val province: String,
+    val region: String, val latitude: Double, val longitude: Double,
 )
-abstract class AppDatabase : RoomDatabase() {
-    abstract fun emergencyLogDao(): EmergencyLogDao
-    abstract fun medicalIdDao(): MedicalIdDao
-    abstract fun meshQueueDao(): MeshQueueDao
-}
