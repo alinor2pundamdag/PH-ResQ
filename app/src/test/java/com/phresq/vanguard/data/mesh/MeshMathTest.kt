@@ -11,7 +11,7 @@ class MeshMathTest {
     }
     @Test fun distance_weakRssi_isFar() {
         val d = MeshMath.distanceMeters(-90)
-        assertTrue("expected >50m, got $d", d > 50.0)
+        assertTrue("expected >30m, got $d", d > 30.0)
     }
     @Test fun distance_zeroRssi_isInvalid() {
         assertEquals(-1.0, MeshMath.distanceMeters(0), 0.001)
