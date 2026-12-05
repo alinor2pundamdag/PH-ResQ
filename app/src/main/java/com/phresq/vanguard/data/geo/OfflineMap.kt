@@ -34,6 +34,8 @@ object OfflineMap {
         }
     }
 
+    fun clearCache() { cache = null }
+
     fun bounds(): FloatArray {
         var minLon = 180f; var maxLon = -180f; var minLat = 90f; var maxLat = -90f
         (cache ?: emptyList()).forEach { s -> s.rings.forEach { r -> r.forEach { (lon, lat) ->

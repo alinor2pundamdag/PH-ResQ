@@ -33,7 +33,8 @@ fun PhilippineFlagWaveHeader() {
         val w = size.width; val h = size.height
         val blue = Color(0xFF0038A3); val red = Color(0xFFCE1126)
         val gold = Color(0xFFFFCD116); val white = Color.White
-        val wave = 8f * sin(phase).toFloat()
+        val wind = (0.6f + 0.4f * sin(phase * 0.5f).toFloat())
+        val wave = 12f * wind * (sin(phase) + 0.35f * sin(2f * phase + 0.7f)).toFloat()
 
         // Waving stripes — right edge moves with the phase
         fun stripe(top: Float, bottom: Float, color: Color) {
@@ -47,6 +48,13 @@ fun PhilippineFlagWaveHeader() {
                 close()
             }
             drawPath(p, color)
+            // cloth fold shading — moves with the wind phase
+            val shade = Path().apply {
+                moveTo(w * 0.62f, top + wave * 0.4f)
+                quadraticTo(w * 0.78f, (top + bottom) / 2 + wave, w * 0.62f, bottom + wave * 0.4f)
+                close()
+            }
+            drawPath(shade, Color(0x14FFFFFF))
         }
         stripe(0f, h / 2f, blue)
         stripe(h / 2f, h, red)

@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +41,9 @@ import com.phresq.vanguard.data.emergency.IntegrityChecker
 import com.phresq.vanguard.data.emergency.SosController
 import com.phresq.vanguard.data.emergency.VoiceNoteRecorder
 import com.phresq.vanguard.data.emergency.WeatherCache
+import com.phresq.vanguard.data.emergency.StealthController
+import com.phresq.vanguard.data.emergency.GpsStore
+import com.phresq.vanguard.data.emergency.QrCard
 import com.phresq.vanguard.data.mesh.MeshForegroundService
 import com.phresq.vanguard.data.security.SecureVaultManager
 import com.phresq.vanguard.data.spatial.SpatialEngine
@@ -50,6 +55,7 @@ import java.security.MessageDigest
 
 private const val KEY_REAL_PIN = "real_pin_hash"
 private const val KEY_DURESS_PIN = "duress_pin_hash"
+private const val KEY_FONT_SCALE = "font_scale"
 
 class MainActivity : ComponentActivity() {
     private val permissionLauncher = registerForActivityResult(
@@ -72,6 +78,7 @@ class MainActivity : ComponentActivity() {
             var consent by remember { mutableStateOf(prefs.getBoolean(KEY_CONSENT, false)) }
             var declined by remember { mutableStateOf(prefs.getBoolean(KEY_DECLINED, false)) }
             var highContrast by remember { mutableStateOf(prefs.getBoolean(KEY_CONTRAST, false)) }
+    var fontScale by remember { mutableFloatStateOf(prefs.getFloat(KEY_FONT_SCALE, 1f)) }
             val ctx = LocalContext.current
             val sos = remember { SosController(ctx) }
 
@@ -94,7 +101,8 @@ class MainActivity : ComponentActivity() {
                         )
                         else -> Dashboard(
                             ctx = ctx, prefs = prefs, spatial = spatial, sos = sos,
-                            highContrast = highContrast,
+                            highContrast = highContrast, fontScale = fontScale,
+                            onFontScale = { v -> fontScale = v; prefs.edit().putFloat(KEY_FONT_SCALE, v).apply() },
                             onContrast = { v -> highContrast = v; prefs.edit().putBoolean(KEY_CONTRAST, v).apply() },
                         )
                     }
@@ -155,6 +163,7 @@ fun LockoutScreen() {
 fun Dashboard(
     ctx: Context, prefs: android.content.SharedPreferences, spatial: SpatialEngine,
     sos: SosController, highContrast: Boolean, onContrast: (Boolean) -> Unit,
+    fontScale: Float, onFontScale: (Float) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var sosActive by remember { mutableStateOf(false) }
@@ -172,6 +181,11 @@ fun Dashboard(
     var barangayCount by remember { mutableStateOf(0) }
     var showMap by remember { mutableStateOf(false) }
     var pagasa by remember { mutableStateOf(WeatherCache.cached(ctx)) }
+    val stealth = remember { StealthController(ctx) }
+    var stealthStatus by remember { mutableStateOf(if (stealth.isActive) "🤫 ACTIVE" else "off") }
+    var gpsInfo by remember { mutableStateOf(GpsStore.link(ctx)) }
+    var qrText by remember { mutableStateOf("") }
+    var qrBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 
     LaunchedEffect(Unit) {
         integrity = IntegrityChecker.check(ctx)
@@ -194,10 +208,10 @@ fun Dashboard(
         item {
             PhilippineFlagWaveHeader()
             Text(if (sosActive) "🚨 SOS ACTIVE" else "🟢 MESH STANDBY",
-                fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                fontSize = (18 * fontScale).sp, fontWeight = FontWeight.Bold,
                 color = if (sosActive) Color(0xFFFF5252) else Color(0xFF00FF88))
-            Text(status, fontSize = 11.sp, color = Color.LightGray)
-            Text("Barangay database: $barangayCount entries | Integrity: $integrity", fontSize = 10.sp, color = Color.Gray)
+            Text(status, fontSize = (11 * fontScale).sp, color = Color.LightGray)
+            Text("Barangay database: $barangayCount entries | Integrity: $integrity", fontSize = (10 * fontScale).sp, color = Color.Gray)
         }
         item {
             Card(
@@ -215,9 +229,9 @@ fun Dashboard(
             ) {
                 Box(Modifier.fillMaxSize(), Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(if (sosActive) "CANCEL SOS" else "PANIC SOS / SAKLOLO", fontSize = 22.sp,
+                        Text(if (sosActive) "CANCEL SOS" else "PANIC SOS / SAKLOLO", fontSize = (22 * fontScale).sp,
                             fontWeight = FontWeight.Bold, color = Color.White)
-                        Text(if (holding) "Hold… ${(progress * 100).toInt()}%" else "Hold 2 seconds to send", fontSize = 11.sp, color = Color.White)
+                        Text(if (holding) "Hold… ${(progress * 100).toInt()}%" else "Hold 2 seconds to send", fontSize = (11 * fontScale).sp, color = Color.White)
                         LinearProgressIndicator(progress = { progress }, Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                             color = Color(0xFFFFCD116))
                     }
@@ -239,6 +253,17 @@ fun Dashboard(
             }
         }
         item {
+            Text("FONT SIZE (accessibility)", fontWeight = FontWeight.Bold, color = Color(0xFFFFCD116))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(1f, 1.25f, 1.5f).forEach { v ->
+                    Button(onClick = { onFontScale(v) }, Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = if (fontScale == v) Color(0xFF0038A3) else Color.DarkGray)) {
+                        Text("${(v * 100).toInt()}%")
+                    }
+                }
+            }
+        }
+        item {
             Text("EMERGENCY CONTACTS (${contacts.size}/10)", fontWeight = FontWeight.Bold, color = Color(0xFFFFCD116))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(newContact, { newContact = it }, label = { Text("0912…") },
@@ -250,8 +275,8 @@ fun Dashboard(
             }
             contacts.forEach { n ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("📞 $n", Modifier.weight(1f), fontSize = 12.sp)
-                    Text("REMOVE", color = Color(0xFFFF7B7B), fontSize = 10.sp,
+                    Text("📞 $n", Modifier.weight(1f), fontSize = (12 * fontScale).sp)
+                    Text("REMOVE", color = Color(0xFFFF7B7B), fontSize = (10 * fontScale).sp,
                         modifier = Modifier.pointerInput(Unit) { detectTapGestures(onTap = {
                             EmergencyContacts.remove(ctx, n); contacts = EmergencyContacts.get(ctx)
                         }) })
@@ -263,7 +288,7 @@ fun Dashboard(
             OutlinedTextField(query, { v -> query = v; scope.launch { results = BarangayRepository.search(v) } },
                 label = { Text("Hanapin ang barangay / bayan / lalawigan") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             results.take(10).forEach { b ->
-                Text("• ${b.name}, ${b.municipality}, ${b.province} (${b.region})", fontSize = 10.sp, color = Color.LightGray)
+                Text("• ${b.name}, ${b.municipality}, ${b.province} (${b.region})", fontSize = (10 * fontScale).sp, color = Color.LightGray)
             }
         }
         item {
@@ -278,10 +303,33 @@ fun Dashboard(
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0038A3))) {
                 Text("↻ REFRESH LIVE ADVISORY")
             }
-            Text(pagasa.take(400), fontSize = 10.sp, color = Color.LightGray)
-            WeatherCache.signals.forEach { Text("• $it", fontSize = 10.sp, color = Color.LightGray) }
-            WeatherCache.signals.forEach { Text("• $it", fontSize = 10.sp, color = Color.LightGray) }
-            WeatherCache.hotlines.forEach { (n, label) -> Text("$n — $label", fontSize = 11.sp, color = Color.White) }
+            Text(pagasa.take(400), fontSize = (10 * fontScale).sp, color = Color.LightGray)
+            WeatherCache.signals.forEach { Text("• $it", fontSize = (10 * fontScale).sp, color = Color.LightGray) }
+            WeatherCache.signals.forEach { Text("• $it", fontSize = (10 * fontScale).sp, color = Color.LightGray) }
+            WeatherCache.hotlines.forEach { (n, label) -> Text("$n — $label", fontSize = (11 * fontScale).sp, color = Color.White) }
+        }
+        item {
+            Text("STEALTH AUDIO MUTE + GPS FALLBACK", fontWeight = FontWeight.Bold, color = Color(0xFFFFCD116))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { stealthStatus = stealth.muteNow() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4A1A1A))) { Text("🤫 MUTE ALL") }
+                Button(onClick = { stealthStatus = stealth.restore() }) { Text("🔊 RESTORE") }
+                Button(onClick = { gpsInfo = GpsStore.link(ctx) }) { Text("SAVE GPS") }
+            }
+            Text("Stealth: $stealthStatus | Last GPS: $gpsInfo", fontSize = (10 * fontScale).sp, color = Color.LightGray)
+        }
+        item {
+            Text("OFFLINE QR MEDICAL CARD", fontWeight = FontWeight.Bold, color = Color(0xFFFFCD116))
+            var qrName by remember { mutableStateOf("") }
+            var qrBlood by remember { mutableStateOf("") }
+            OutlinedTextField(qrName, { qrName = it }, label = { Text("Name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(qrBlood, { qrBlood = it }, label = { Text("Blood type / allergies") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Button(onClick = {
+                val payload = QrCard.medicalPayload(qrName, qrBlood, "none", "none", EmergencyContacts.get(ctx).firstOrNull() ?: "911")
+                qrBitmap = QrCard.encode(payload)
+                qrText = if (qrBitmap != null) "QR card ready for $qrName (offline, no cloud)" else "QR failed"
+            }) { Text("GENERATE QR CARD") }
+            Text(qrText, fontSize = (10 * fontScale).sp, color = Color.LightGray)
         }
         item {
             var recorder = remember { VoiceNoteRecorder(ctx) }
@@ -291,7 +339,7 @@ fun Dashboard(
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0038A3))) { Text("🎙 RECORD") }
                 Button(onClick = { scope.launch { delay(10_000); voiceStatus = recorder.stop().second } }) { Text("■ STOP (10s)") }
             }
-            Text(voiceStatus, fontSize = 10.sp, color = Color.Gray)
+            Text(voiceStatus, fontSize = (10 * fontScale).sp, color = Color.Gray)
         }
         item {
             Text("DURESS PIN / PANIC WIPE", fontWeight = FontWeight.Bold, color = Color(0xFFFFCD116))
@@ -316,7 +364,7 @@ fun Dashboard(
                     else pinStatus = "Vault opened" // NEVER reveal a wrong PIN
                 }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6A1B1B))) { Text("UNLOCK") }
             }
-            Text(pinStatus, fontSize = 10.sp, color = Color.Gray)
+            Text(pinStatus, fontSize = (10 * fontScale).sp, color = Color.Gray)
         }
     }
 }

@@ -38,6 +38,8 @@ object BarangayRepository {
         db.barangayCount()
     }
 
+    fun clearCache() { cache = null; geohashCache.clear() }
+
     fun geohash(lat: Double, lon: Double, precision: Int = 5): String {
         val chars = "0123456789bcdefghjkmnpqrstuvwxyz"
         var loLat = -90.0; var hiLat = 90.0; var loLon = -180.0; var hiLon = 180.0

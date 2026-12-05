@@ -27,9 +27,11 @@ class SosController(private val context: Context) {
             loc = lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                 ?: lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
         } catch (_: Exception) {}
-        return if (loc != null)
-            "https://maps.google.com/?q=${loc.latitude},${loc.longitude}"
-        else "GPS not available — last known location unavailable"
+        if (loc != null) {
+            GpsStore.save(context, loc)
+            return "https://maps.google.com/?q=${loc.latitude},${loc.longitude}"
+        }
+        return GpsStore.link(context)
     }
 
     fun activate(): String {
