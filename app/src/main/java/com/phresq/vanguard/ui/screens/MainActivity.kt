@@ -60,7 +60,7 @@ private const val KEY_FONT_SCALE = "font_scale"
 class MainActivity : ComponentActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { startMesh() }
+    ) { granted -> if (granted.values.all { it }) startMesh() }
 
     companion object {
         private const val PREF = "ph_resq_preferences"
@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences(PREF, Context.MODE_PRIVATE)
-        val spatial = SpatialEngine(this)
+        val spatial = SpatialEngine()
 
         setContent {
             var consent by remember { mutableStateOf(prefs.getBoolean(KEY_CONSENT, false)) }
@@ -188,14 +188,18 @@ fun Dashboard(
     var qrBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 
     LaunchedEffect(Unit) {
-        integrity = IntegrityChecker.check(ctx)
-        barangayCount = com.phresq.vanguard.data.db.AppDatabase.get(ctx).barangayCount()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            spatial.prime(ctx.applicationContext)
+            integrity = IntegrityChecker.check(ctx)
+            barangayCount = com.phresq.vanguard.data.db.AppDatabase.get(ctx).barangayCount()
+        }
     }
     LaunchedEffect(holding) {
         if (holding) {
             for (i in 1..20) { delay(100); progress = i / 20f; if (!holding) break }
             if (holding && progress >= 1f) {
-                status = sos.activate(); sosActive = true; holding = false; progress = 0f
+                status = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { sos.activate() }
+                sosActive = true; holding = false; progress = 0f
                 try {
                     (ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)?.vibrate(
                         VibrationEffect.createOneShot(500, VibrationEffect.DEFAULT_AMPLITUDE))
@@ -285,7 +289,10 @@ fun Dashboard(
         }
         item {
             Text("OFFLINE BARANGAY DIRECTORY (42,026)", fontWeight = FontWeight.Bold, color = Color(0xFFFFCD116))
-            OutlinedTextField(query, { v -> query = v; scope.launch { results = BarangayRepository.search(v) } },
+            OutlinedTextField(query, { v -> query = v; scope.launch {
+                    kotlinx.coroutines.delay(250)
+                    results = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BarangayRepository.search(v) }
+                } },
                 label = { Text("Hanapin ang barangay / bayan / lalawigan") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             results.take(10).forEach { b ->
                 Text("• ${b.name}, ${b.municipality}, ${b.province} (${b.region})", fontSize = (10 * fontScale).sp, color = Color.LightGray)
@@ -304,7 +311,6 @@ fun Dashboard(
                 Text("↻ REFRESH LIVE ADVISORY")
             }
             Text(pagasa.take(400), fontSize = (10 * fontScale).sp, color = Color.LightGray)
-            WeatherCache.signals.forEach { Text("• $it", fontSize = (10 * fontScale).sp, color = Color.LightGray) }
             WeatherCache.signals.forEach { Text("• $it", fontSize = (10 * fontScale).sp, color = Color.LightGray) }
             WeatherCache.hotlines.forEach { (n, label) -> Text("$n — $label", fontSize = (11 * fontScale).sp, color = Color.White) }
         }
@@ -326,13 +332,15 @@ fun Dashboard(
             OutlinedTextField(qrBlood, { qrBlood = it }, label = { Text("Blood type / allergies") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Button(onClick = {
                 val payload = QrCard.medicalPayload(qrName, qrBlood, "none", "none", EmergencyContacts.get(ctx).firstOrNull() ?: "911")
-                qrBitmap = QrCard.encode(payload)
-                qrText = if (qrBitmap != null) "QR card ready for $qrName (offline, no cloud)" else "QR failed"
+                scope.launch {
+                    qrBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { QrCard.encode(payload) }
+                    qrText = if (qrBitmap != null) "QR card ready for $qrName (offline, no cloud)" else "QR failed"
+                }
             }) { Text("GENERATE QR CARD") }
             Text(qrText, fontSize = (10 * fontScale).sp, color = Color.LightGray)
         }
         item {
-            var recorder = remember { VoiceNoteRecorder(ctx) }
+            val recorder = remember { VoiceNoteRecorder(ctx) }
             Text("OFFLINE VOICE SOS NOTE (10s, encrypted)", fontWeight = FontWeight.Bold, color = Color(0xFFFFCD116))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { voiceStatus = if (recorder.start()) "Recording…" else "Mic unavailable" },
@@ -349,19 +357,23 @@ fun Dashboard(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
-                    val h = sha(pinInput)
-                    prefs.edit().putString(KEY_REAL_PIN, h).apply(); real = h
-                    pinStatus = "Master PIN set"
+                    com.phresq.vanguard.data.security.PinVault.set(ctx, "real", pinInput)
+                    real = "set"
+                    pinStatus = "Master PIN set (PBKDF2 + salt)"
                 }) { Text("SET MASTER") }
                 Button(onClick = {
-                    val h = sha(pinInput)
-                    prefs.edit().putString(KEY_DURESS_PIN, h).apply(); duress = h
-                    pinStatus = "Duress PIN set (silent)"
+                    com.phresq.vanguard.data.security.PinVault.set(ctx, "duress", pinInput)
+                    duress = "set"
+                    pinStatus = "Duress PIN set (silent SOS + dummy vault)"
                 }) { Text("SET DURESS") }
                 Button(onClick = {
-                    val r = sos.evaluatePin(pinInput, real, duress)
-                    if (r == SosController.PinResult.DURESS) { sos.panicWipe(); pinStatus = "Vault opened" }
-                    else pinStatus = "Vault opened" // NEVER reveal a wrong PIN
+                    val r = sos.evaluatePin(pinInput)
+                    pinStatus = when (r) {
+                        SosController.PinResult.OK -> "Vault opened"
+                        SosController.PinResult.DURESS -> "Vault opened" // dummy vault + silent SOS
+                        SosController.PinResult.DENIED -> "Incorrect PIN"
+                        SosController.PinResult.NEED_SETUP -> "Set a master PIN first"
+                    }
                 }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6A1B1B))) { Text("UNLOCK") }
             }
             Text(pinStatus, fontSize = (10 * fontScale).sp, color = Color.Gray)

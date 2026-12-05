@@ -10,14 +10,17 @@ import com.phresq.vanguard.data.db.AppDatabase
 import com.phresq.vanguard.data.db.EmergencyLogEntity
 import com.phresq.vanguard.data.security.SecureVaultManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /** Emergency-grade SOS dispatch with 2s hold guard owned by UI, GPS link + 10 contacts. */
 class SosController(private val context: Context) {
-    private val db = AppDatabase.get(context)
-    private val vault = SecureVaultManager(context)
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val db by lazy { AppDatabase.get(context) }
+    private val vault by lazy { SecureVaultManager(context) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
+        CoroutineExceptionHandler { _, e -> android.util.Log.e("SosController", "bg error", e) })
 
     fun gpsLink(): String {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -47,8 +50,15 @@ class SosController(private val context: Context) {
                 else sms.sendMultipartTextMessage(number, null, parts, null, null)
                 sent++
             } catch (_: Exception) {
-                scope.launch { db.enqueue(com.phresq.vanguard.data.db.MeshMessageQueueEntity(
-                    recipientHash = number, payloadJson = msg, timestamp = System.currentTimeMillis())) }
+                scope.launch {
+                    val hashed = sha256(number)
+                    val enc = vault.encryptData(msg)
+                    db.enqueue(com.phresq.vanguard.data.db.MeshMessageQueueEntity(
+                        recipientHash = hashed,
+                        payloadJson = android.util.Base64.encodeToString(enc.first, android.util.Base64.NO_WRAP) +
+                            "|" + android.util.Base64.encodeToString(enc.second, android.util.Base64.NO_WRAP),
+                        timestamp = System.currentTimeMillis()))
+                }
             }
         }
         // Volume override policy — maximum safe alarm volume during SOS
@@ -85,19 +95,33 @@ class SosController(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    /** Duress PIN → silent dummy vault, NO error shown (owner safety protocol). */
-    fun evaluatePin(input: String, realHash: String, duressHash: String): PinResult {
-        if (vault.evaluateDuressTrigger(input, duressHash)) return PinResult.DURESS
-        return if (vault.verifyPinConstantTime(input, realHash)) PinResult.OK else PinResult.OK // never reveal failure
+    /** Duress PIN → dummy vault + silent SOS; wrong PIN → DENIED; no setup → NEED_SETUP. */
+    fun evaluatePin(input: String): PinResult {
+        if (!com.phresq.vanguard.data.security.PinVault.configured(context)) return PinResult.NEED_SETUP
+        if (com.phresq.vanguard.data.security.PinVault.verify(context, "duress", input)) {
+            activate() // silent SOS under coercion
+            return PinResult.DURESS
+        }
+        return if (com.phresq.vanguard.data.security.PinVault.verify(context, "real", input))
+            PinResult.OK else PinResult.DENIED
     }
 
-    enum class PinResult { OK, DURESS }
+    enum class PinResult { OK, DURESS, DENIED, NEED_SETUP }
 
     fun panicWipe() {
-        context.getSharedPreferences("phresq_contacts", Context.MODE_PRIVATE).edit().clear().apply()
-        context.getSharedPreferences(PREF_HEALTH, Context.MODE_PRIVATE).edit().clear().apply()
-        log("PANIC_WIPE", "sensitive local prefs cleared")
+        // Wipe ALL sensitive stores — contacts, GPS, PIN, stealth, weather, integrity.
+        listOf("phresq_contacts", PREF_HEALTH, "phresq_gps", "phresq_pin_vault",
+            "phresq_stealth", "phresq_weather", "phresq_integrity").forEach { name ->
+            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().apply()
+        }
+        db.wipeAll()
+        context.filesDir.listFiles()?.filter { it.name.startsWith("voice_") || it.name.startsWith("vault_") }
+            ?.forEach { try { it.delete() } catch (_: Exception) {} }
+        log("PANIC_WIPE", "all sensitive prefs, DB tables and voice notes wiped")
     }
+
+    private fun sha256(s: String) = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
     companion object { const val PREF_HEALTH = "phresq_health" }
 }

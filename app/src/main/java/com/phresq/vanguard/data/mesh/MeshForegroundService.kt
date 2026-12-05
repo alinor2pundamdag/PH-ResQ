@@ -39,14 +39,17 @@ class MeshForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val controller = SosController(applicationContext)
-        when (intent?.action) {
+        val locked = try {
+            (getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isDeviceLocked
+        } catch (_: Exception) { false }
+        if (!locked) when (intent?.action) {
             ACTION_CHECKIN -> controller.checkIn()
             ACTION_CANCEL_SOS -> controller.deactivate()
         }
-        val checkInPi = PendingIntent.getService(this, 1,
+        val checkInPi = PendingIntent.getForegroundService(this, 1,
             Intent(this, MeshForegroundService::class.java).setAction(ACTION_CHECKIN),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val cancelPi = PendingIntent.getService(this, 2,
+        val cancelPi = PendingIntent.getForegroundService(this, 2,
             Intent(this, MeshForegroundService::class.java).setAction(ACTION_CANCEL_SOS),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)

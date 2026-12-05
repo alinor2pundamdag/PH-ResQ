@@ -17,7 +17,6 @@ object IntegrityChecker {
         val p = context.getSharedPreferences("phresq_integrity", Context.MODE_PRIVATE)
         val saved = p.getString("hash", null)
         if (saved == null) { p.edit().putString("hash", hash).apply(); return "BASELINE $hash" }
-        return if (saved == hash) "OK $hash" else "CHANGED — self-heal baseline refreshed"
-            .also { p.edit().putString("hash", hash).apply() }
+        return if (saved == hash) "OK $hash" else "⚠ TAMPER DETECTED — baseline unchanged; manual review required"
     }
 }

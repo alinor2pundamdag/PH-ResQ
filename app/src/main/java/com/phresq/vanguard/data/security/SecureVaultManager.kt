@@ -40,16 +40,22 @@ class SecureVaultManager(private val context: Context) {
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)
-                    .setIsStrongBoxBacked(true)
                     .build()
-                keyGenerator.init(parameterSpec)
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    val sb = KeyGenParameterSpec.Builder(KEY_ALIAS,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256).setIsStrongBoxBacked(true).build()
+                    keyGenerator.init(sb)
+                } else keyGenerator.init(parameterSpec)
                 keyGenerator.generateKey()
             } catch (e: Exception) {
-                Log.w(TAG, "StrongBox TEE unavailable, falling back to standard hardware Keystore: ${e.localizedMessage}")
+                // StrongBox unavailable — fallback to standard Keystore (no logcat leakage)
                 strongBoxBacked = false
             }
 
-            if (!strongBoxBacked) {
+            if (!strongBoxBacked && !keyStore.containsAlias(KEY_ALIAS)) {
                 val fallbackSpec = KeyGenParameterSpec.Builder(
                     KEY_ALIAS,
                     KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
@@ -57,7 +63,6 @@ class SecureVaultManager(private val context: Context) {
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)
-                    .setIsStrongBoxBacked(false)
                     .build()
                 keyGenerator.init(fallbackSpec)
                 keyGenerator.generateKey()

@@ -1,10 +1,6 @@
 package com.phresq.vanguard.data.spatial
 
-import android.content.Context
 import com.phresq.vanguard.data.geo.BarangayRepository
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlin.math.*
 
 data class BarangayLocation(
@@ -13,12 +9,11 @@ data class BarangayLocation(
 )
 
 /** Backed by the real 42,026-barangay PSA/NAMRIA dataset. */
-class SpatialEngine(context: Context? = null) {
-    init {
-        if (context != null) CoroutineScope(Dispatchers.IO).launch {
-            BarangayRepository.load(context)
-            BarangayRepository.seedDatabase(context)
-        }
+class SpatialEngine {
+    /** Caller primes the dataset in IO scope (no Activity context captured here). */
+    suspend fun prime(context: android.content.Context) {
+        BarangayRepository.load(context.applicationContext)
+        BarangayRepository.seedDatabase(context.applicationContext)
     }
 
     fun calculateHaversineDistanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =

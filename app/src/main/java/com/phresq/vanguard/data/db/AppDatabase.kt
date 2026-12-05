@@ -33,11 +33,10 @@ class AppDatabase private constructor(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
-        db.execSQL("DROP TABLE IF EXISTS emergency_logs")
-        db.execSQL("DROP TABLE IF EXISTS medical_id")
-        db.execSQL("DROP TABLE IF EXISTS mesh_queue")
-        db.execSQL("DROP TABLE IF EXISTS barangays")
+        // Non-destructive: never drop user data. Ensure tables/columns exist.
         onCreate(db)
+        if (old < 2) try { db.execSQL("ALTER TABLE medical_id ADD COLUMN encryptedIvHex TEXT") } catch (_: Exception) {}
+        if (old < 2) try { db.execSQL("ALTER TABLE medical_id ADD COLUMN encryptedDataHex TEXT") } catch (_: Exception) {}
     }
 
     companion object {
@@ -79,7 +78,24 @@ class AppDatabase private constructor(context: Context) :
 
     fun deleteMessage(id: Long) { writableDatabase.delete("mesh_queue", "id=?", arrayOf(id.toString())) }
 
+    fun wipeAll() {
+        writableDatabase.delete("emergency_logs", null, null)
+        writableDatabase.delete("medical_id", null, null)
+        writableDatabase.delete("mesh_queue", null, null)
+    }
+
     fun barangayCount(): Int = query("barangays", "SELECT COUNT(*) FROM barangays") { it.getInt(0) }.firstOrNull() ?: 0
+
+    fun seedTransaction(list: List<BarangaySeed>) {
+        writableDatabase.beginTransaction()
+        try {
+            list.forEach { b -> seedBarangay(b.id, b.name, b.municipality, b.province, b.region, b.lat, b.lon) }
+            writableDatabase.setTransactionSuccessful()
+        } finally { writableDatabase.endTransaction() }
+    }
+
+    data class BarangaySeed(val id: String, val name: String, val municipality: String,
+        val province: String, val region: String, val lat: Double, val lon: Double)
 
     fun seedBarangay(id: String, name: String, municipality: String, province: String, region: String, lat: Double, lon: Double) {
         writableDatabase.insertWithOnConflict("barangays", null, ContentValues().apply {

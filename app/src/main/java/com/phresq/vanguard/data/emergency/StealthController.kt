@@ -5,13 +5,14 @@ import android.media.AudioManager
 import com.phresq.vanguard.data.db.AppDatabase
 import com.phresq.vanguard.data.db.EmergencyLogEntity
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /** Stealth Audio Mute: silence all audible alarms instantly while still sending silent GPS. */
 class StealthController(private val context: Context) {
-    private val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val db = AppDatabase.get(context)
+    private val am by lazy { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    private val db by lazy { AppDatabase.get(context) }
     private val prefs = context.getSharedPreferences("phresq_stealth", Context.MODE_PRIVATE)
 
     fun muteNow(): String {
@@ -40,7 +41,7 @@ class StealthController(private val context: Context) {
     fun silentSos(sos: SosController): String = "${muteNow()} | ${sos.activate()}"
 
     private fun log(type: String, details: String) {
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             db.insertLog(EmergencyLogEntity(timestamp = System.currentTimeMillis(), eventType = type, details = details))
         }
     }

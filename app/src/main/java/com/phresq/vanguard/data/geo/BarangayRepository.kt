@@ -34,7 +34,10 @@ object BarangayRepository {
         val db = com.phresq.vanguard.data.db.AppDatabase.get(context)
         if (db.barangayCount() > 0) return@withContext db.barangayCount()
         val list = load(context)
-        list.forEach { db.seedBarangay(it.id, it.name, it.municipality, it.province, it.region, it.lat, it.lon) }
+        db.seedTransaction(list.map {
+            com.phresq.vanguard.data.db.AppDatabase.BarangaySeed(
+                it.id, it.name, it.municipality, it.province, it.region, it.lat, it.lon)
+        })
         db.barangayCount()
     }
 

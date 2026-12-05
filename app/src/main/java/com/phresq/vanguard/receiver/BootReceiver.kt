@@ -10,6 +10,6 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val i = Intent(context, MeshForegroundService::class.java)
-        context.startForegroundService(i)
+        try { context.startForegroundService(i) } catch (_: Exception) {}
     }
 }

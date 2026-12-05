@@ -16,10 +16,13 @@ class WifiDirectSocketTunnel(private val port: Int = 8988) {
         private const val TAG = "WifiDirectSocketTunnel"
     }
 
+    @Volatile private var running = true
+    fun stop() { running = false }
+
     suspend fun startServer(onPayloadReceived: (ByteArray) -> Unit) = withContext(Dispatchers.IO) {
         try {
             val serverSocket = ServerSocket(port)
-            while (true) {
+            while (running) {
                 val clientSocket = serverSocket.accept()
                 handleClient(clientSocket, onPayloadReceived)
             }

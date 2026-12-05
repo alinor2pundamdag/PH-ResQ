@@ -2,7 +2,6 @@ package com.phresq.vanguard
 
 import android.app.Application
 import android.content.ComponentCallbacks2
-import android.content.res.Configuration
 import com.phresq.vanguard.data.geo.BarangayRepository
 import com.phresq.vanguard.data.geo.OfflineMap
 
@@ -16,11 +15,6 @@ class PhResQApp : Application() {
 
     override fun onLowMemory() {
         super.onLowMemory()
-        releaseCaches()
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
         releaseCaches()
     }
 

@@ -10,7 +10,9 @@ class VoiceNoteRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var output: File? = null
 
-    fun start(): Boolean = try {
+    fun start(): Boolean {
+        recorder?.let { try { it.stop() } catch (_: Exception) {}; try { it.release() } catch (_: Exception) {}; recorder = null }
+        return try {
         output = File(context.filesDir, "voice_${System.currentTimeMillis()}.3gp")
         recorder = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) MediaRecorder(context)
                    else @Suppress("DEPRECATION") MediaRecorder()
@@ -21,19 +23,27 @@ class VoiceNoteRecorder(private val context: Context) {
             setOutputFile(output!!.absolutePath)
             prepare(); start()
         }
-        true
-    } catch (_: Exception) { false }
+            true
+        } catch (_: Exception) { false }
+    }
 
     fun stop(): Pair<Boolean, String> {
+        var ok = false
         return try {
-            recorder?.stop(); recorder?.release(); recorder = null
+            recorder?.stop(); ok = true
+            val r = recorder; recorder = null
+            try { r?.release() } catch (_: Exception) {}
             val f = output ?: return false to "No recording"
             val bytes = f.readBytes()
             val enc = SecureVaultManager(context).encryptData(android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
             File(context.filesDir, "vault_${f.name}.enc").writeBytes(enc.first + IvSep + enc.second)
             f.delete()
-            true to "Encrypted voice note saved (${bytes.size} bytes)"
-        } catch (_: Exception) { false to "Recorder unavailable" }
+            ok to "Encrypted voice note saved (${bytes.size} bytes)"
+        } catch (_: Exception) {
+            try { recorder?.release() } catch (_: Exception) {}; recorder = null
+            output?.delete()
+            false to "Recorder unavailable"
+        }
     }
 
     companion object { val IvSep = "::IV::".toByteArray() }

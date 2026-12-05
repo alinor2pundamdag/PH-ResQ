@@ -46,8 +46,12 @@ class BleMeshManager(private val context: Context) {
     }
 
     fun startMeshNode(deviceId: String, emergencyStatus: Byte, batteryLevel: Int) {
-        startAdvertising(deviceId, emergencyStatus, batteryLevel)
-        startThrottledScanning()
+        try {
+            if (android.content.pm.PackageManager.PERMISSION_GRANTED !=
+                androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_ADVERTISE)) return
+            startAdvertising(deviceId, emergencyStatus, batteryLevel)
+            startThrottledScanning()
+        } catch (_: SecurityException) { return }
     }
 
     private fun startAdvertising(deviceId: String, emergencyStatus: Byte, batteryLevel: Int) {
